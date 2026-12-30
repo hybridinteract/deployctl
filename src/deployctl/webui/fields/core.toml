@@ -232,3 +232,11 @@ label = "Build branch"
 target = "common"
 placeholder = "same as the deploy branch"
 help = "Only when images are built on another branch: a merge there checks and builds, and merging it into the deploy branch releases that image (release.yml). Generate workflows again after changing it."
+
+[[section.field]]
+key = "SHARED_DEPLOY_BRANCH"
+label = "Share the deploy branch"
+target = "common"
+type = "select"
+options = ["false", "true"]
+help = "Only for deployments of one repository that are always released together, such as two training servers: true in each of them lets them use the same deploy branch, and one merge deploys them all. Leave false for anything with its own release. Generate workflows again after changing it."

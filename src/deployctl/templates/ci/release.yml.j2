@@ -18,6 +18,12 @@
 # every other deployment of this repository; only merging into «DEPLOY_BRANCH»
 # releases it here.
 #
+{% if SHARED_BRANCH %}
+# «DEPLOY_BRANCH» is shared (SHARED_DEPLOY_BRANCH): the same push also releases the other
+# deployments that share it, each from its own release workflow. They run side by
+# side, and one failing never stops another.
+#
+{% endif %}
 {% endif %}
 # The repository variable «AUTO_DEPLOY_VAR» must be 'true'. Set it to anything else
 # to pause releases: merges then deploy nothing.
@@ -34,7 +40,7 @@ permissions:
 # Merges in quick succession: one release at a time, the newest one next.
 # «DEPLOY_WORKFLOW» also takes a per-environment lock of its own.
 concurrency:
-  group: release-«DEPLOY_BRANCH»
+  group: «RELEASE_GROUP»
   cancel-in-progress: false
 
 jobs:

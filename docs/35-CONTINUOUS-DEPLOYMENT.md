@@ -192,7 +192,7 @@ Guards:
 - **A second folder with no `DEPLOYMENT`** would resolve to `deploy/`'s names, so its `ci`
   commands refuse to run. `validate` and `ci doctor` say so.
 - **Two folders with the same `DEPLOYMENT` or `DEPLOY_BRANCH`** is a `validate` error, since
-  one merge would release both.
+  one merge would release both. To mean it, see *One branch for several deployments* below.
 - **No build branch:** a named deployment always releases the image another branch builds,
   so it needs `BUILD_BRANCH`. `ci init` refuses without one.
 - **Which folder:** every `ci` command that changes GitHub or the hosts first prints the
@@ -202,6 +202,36 @@ Guards:
 `deploy-sentinel.yml` must also reach the repository's default branch before `ci deploy` can
 start it. GitHub only offers *Run workflow* for files on the default branch. A merge into
 `prod-sentinel` runs `release-sentinel.yml` from that branch either way.
+
+### One branch for several deployments
+
+Some deployments always move together: a training or staging server for each client, say.
+Give them the same deploy branch, and set `SHARED_DEPLOY_BRANCH=true` in **every** one's
+`config/common.env` (*Configure → Share the deploy branch*):
+
+```
+# deploy-one-training/config/common.env      # deploy-sentinel-training/config/common.env
+DEPLOYMENT=one-training                       DEPLOYMENT=sentinel-training
+BUILD_BRANCH=main                             BUILD_BRANCH=main
+DEPLOY_BRANCH=training                        DEPLOY_BRANCH=training
+SHARED_DEPLOY_BRANCH=true                     SHARED_DEPLOY_BRANCH=true
+
+merge main → training   release-one-training.yml      ──► deploy-one-training/'s servers
+                        release-sentinel-training.yml ──► deploy-sentinel-training/'s servers
+merge main → prod-one   release-one.yml               ──► deploy-one/'s servers, and only those
+```
+
+- **They stay separate deployments.** Each has its own workflows, secrets, `AUTO_DEPLOY_…`
+  switch and deploy lock, so `ci init`, `setup-key`, `pin-hosts`, `sync-config` and
+  `auto-deploy on` are run once in each folder. They deploy side by side, and one failing
+  never stops the other: re-run that one alone.
+- **Nobody is drawn in.** A folder that does not set it cannot be shared with, so a training
+  folder pointed at `prod-one` by mistake is still a `validate` error, in both folders.
+- **Each has its own release queue.** GitHub keeps one waiting run per concurrency group,
+  across all of a repository's workflows, and a newer one cancels it. The group therefore
+  carries the deployment's name when the branch is shared. Generate the workflows again
+  (`ci init --force`) after turning sharing on or off.
+- Only named deployments can share; the repository's own `deploy/` always releases alone.
 
 ---
 

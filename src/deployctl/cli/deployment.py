@@ -22,6 +22,10 @@ GitHub environment/lock  <env>                       sentinel (or sentinel-<env>
 On GitHub Free a private repository has one set of secrets for every branch, so
 the names are what keeps one deployment's ``ci`` commands from replacing the
 other's. ``build-image.yml`` and ``ci.yml`` stay shared: the image is built once.
+
+Named deployments that are always released together — two training servers, say — can
+share one ``DEPLOY_BRANCH``: each sets ``SHARED_DEPLOY_BRANCH=true``, and one merge runs
+every one's own release workflow. A folder that does not set it can never be drawn in.
 """
 
 from __future__ import annotations
@@ -131,6 +135,8 @@ class Folder:
     deployment: str
     deploy_branch: str
     project_name: str
+    #: It says it shares its deploy branch (SHARED_DEPLOY_BRANCH, named deployments only).
+    shares_branch: bool = False
 
 
 def folders(repo: pathlib.Path | None = None) -> list[Folder]:
@@ -149,7 +155,7 @@ def folders(repo: pathlib.Path | None = None) -> list[Folder]:
         common = read_env_file(path / "config" / "common.env")
         # Unset means the default, as config.load would resolve it.
         out.append(Folder(path.resolve(), common.get("DEPLOYMENT", ""), common.get("DEPLOY_BRANCH") or "main",
-                          common.get("PROJECT_NAME", "")))
+                          common.get("PROJECT_NAME", ""), _shares(common)))
     return out
 
 
@@ -174,19 +180,68 @@ def unnamed_conflict(cfg) -> Folder | None:
     return next((f for f in folders() if f.path != here and not f.deployment), None)
 
 
-def clashes(cfg) -> list[str]:
+def _shares(values) -> bool:
+    from .config import BOOL_TRUE  # config imports this module
+
+    return bool(values.get("DEPLOYMENT")) and values.get("SHARED_DEPLOY_BRANCH", "").strip().lower() in BOOL_TRUE
+
+
+def shares_branch(cfg) -> bool:
+    """Whether this deployment says it shares its deploy branch with others.
+
+    Only a named one can: the unnamed ``deploy/`` keeps the names it always had, the
+    release queue among them.
+    """
+    return _shares(cfg.raw)
+
+
+def released_with(cfg) -> list[str]:
+    """The other folders one merge into this one's deploy branch also releases, on purpose."""
+    if not shares_branch(cfg):
+        return []
+    here = paths.ROOT.resolve()
+    return [_rel(f.path) for f in folders()
+            if f.path != here and f.shares_branch and f.deploy_branch == cfg.raw["DEPLOY_BRANCH"]]
+
+
+def release_group(cfg) -> str:
+    """The concurrency group of this deployment's release workflow.
+
+    A group spans every workflow of the repository and holds one waiting run: a newer
+    one cancels it, whichever workflow it belongs to. Named after the branch alone, two
+    deployments sharing it would cancel each other's releases when merges come close
+    together, so there each has a group of its own.
+    """
+    group = f"release-{cfg.raw['DEPLOY_BRANCH']}"
+    return f"{group}-{of(cfg).deployment}" if shares_branch(cfg) else group
+
+
+@dataclasses.dataclass(frozen=True)
+class Clash:
+    message: str
+    hint: str
+
+
+def clashes(cfg) -> list[Clash]:
     """What this folder shares with another deploy folder of the repository and must not."""
     here = paths.ROOT.resolve()
     mine = of(cfg).deployment
-    out: list[str] = []
+    branch = cfg.raw["DEPLOY_BRANCH"]
+    out: list[Clash] = []
     for other in folders():
         if other.path == here:
             continue
         rel = _rel(other.path)
         if mine and other.deployment == mine:
-            out.append(f"DEPLOYMENT={mine} is also {rel}'s — each deployment needs its own name")
-        if cfg.raw["DEPLOY_BRANCH"] and other.deploy_branch == cfg.raw["DEPLOY_BRANCH"]:
-            out.append(f"DEPLOY_BRANCH={cfg.raw['DEPLOY_BRANCH']} is also {rel}'s — one merge would release both")
+            out.append(Clash(f"DEPLOYMENT={mine} is also {rel}'s — each deployment needs its own name",
+                             "set DEPLOYMENT in each folder's config/common.env"))
+        if branch and other.deploy_branch == branch and not (shares_branch(cfg) and other.shares_branch):
+            missing = [name for name, shares in ((folder() + "/", shares_branch(cfg)), (rel, other.shares_branch))
+                       if not shares]
+            out.append(Clash(f"DEPLOY_BRANCH={branch} is also {rel}'s — one merge would release both",
+                             "set a DEPLOY_BRANCH of its own in each folder's config/common.env — or, to release "
+                             f"them together on purpose, SHARED_DEPLOY_BRANCH=true in {' and '.join(missing)}"
+                             + ("" if mine and other.deployment else " (which needs a DEPLOYMENT in both)")))
     return out
 
 

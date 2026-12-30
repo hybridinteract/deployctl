@@ -284,6 +284,8 @@ def _context(cfg: Config) -> dict:
         "DEPLOY_BRANCH": cfg.raw["DEPLOY_BRANCH"],
         "BUILD_BRANCH": build_branch(cfg),
         "RELEASES": releases(cfg),
+        "RELEASE_GROUP": deployment.release_group(cfg),
+        "SHARED_BRANCH": deployment.shares_branch(cfg),
         "IMAGE_REPO": cfg.raw["IMAGE_REPO"],
         "REGISTRY_HOST": cfg.derived["REGISTRY_HOST"] or "ghcr.io",
         "CI_BUILD_CONTEXT": cfg.derived["CI_BUILD_CONTEXT"],
@@ -465,6 +467,10 @@ def init(
         raise typer.Exit(1)
     print()
     if names.named:
+        together = deployment.released_with(cfg)
+        if together:
+            ui.info(f"One merge into {cfg.raw['DEPLOY_BRANCH']} also releases {', '.join(together)} — each needs its "
+                    "own ci init, keys and config")
         cli = ctx["CLI"]
         ui.info(f"Next: commit {names.deploy_workflow} and {names.release_workflow}; merge them to the default branch "
                 "too, which manual runs (ci deploy) need")
