@@ -140,6 +140,9 @@ DEFAULTS = {
     # here run the checks and publish, and merging it into DEPLOY_BRANCH releases
     # that image (release.yml). Empty: DEPLOY_BRANCH does both.
     "BUILD_BRANCH": "",
+    # Two deploy folders on one DEPLOY_BRANCH is an error, since one merge releases
+    # both — unless every one of them says it means to (cli/deployment.py).
+    "SHARED_DEPLOY_BRANCH": "false",
     "WITH_BEAT": "true",
     "ENABLE_DOCS": "false",
     "LOG_LEVEL": "WARNING",
@@ -547,7 +550,7 @@ class Config:
                 "(e.g. main) and DEPLOY_BRANCH to this deployment's release branch (e.g. prod-" + name + ")",
             )
         for clash in deployment.clashes(self):
-            err(clash, "set DEPLOYMENT and DEPLOY_BRANCH in each folder's config/common.env")
+            err(clash.message, clash.hint)
         owner = deployment.unnamed_conflict(self)
         if owner is not None:
             warn(

@@ -247,6 +247,10 @@ the build branch, a new `ci.yml` checks and builds there without deploying, and 
 managed workflow, `release.yml`, runs on a push to `DEPLOY_BRANCH`, finds the build-branch
 commit it matches, waits for that commit's CI to pass, and deploys its image.
 
+Named deployments that share a deploy branch (`SHARED_DEPLOY_BRANCH=true` in each) are all
+released by one merge, each from its own `release-<name>.yml`. Run `ci init` in every one of
+their folders.
+
 > The build workflow bakes `IMAGE_REPO` in at generation time. Change `IMAGE_REPO` later and
 > the two silently disagree — `validate` checks for this.
 

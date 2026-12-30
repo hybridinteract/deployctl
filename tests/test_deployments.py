@@ -204,6 +204,96 @@ def test_two_folders_with_one_name_is_an_error(repo):
     assert any("DEPLOYMENT=sentinel is also deploy-other/'s" in e for e in errors), errors
 
 
+# ---- several deployments released by one branch ----------------------------------------------------
+
+
+def _training(repo, *, one=True, sentinel=True, branch="training"):
+    """Two more deployments, both released from ``branch``; each says it shares it, or not."""
+    for name, shares in (("one-training", one), ("sentinel-training", sentinel)):
+        _folder(repo / f"deploy-{name}", COMMON.format(name=name)
+                + f"DEPLOYMENT={name}\nDEPLOY_BRANCH={branch}\nBUILD_BRANCH=main\n"
+                + ("SHARED_DEPLOY_BRANCH=true\n" if shares else ""))
+    return repo / "deploy-one-training", repo / "deploy-sentinel-training"
+
+
+def _branch_errors(root):
+    return [p for p in _use(root).validate() if p.level == "error" and "DEPLOY_BRANCH" in p.message]
+
+
+def test_deployments_that_all_say_so_share_a_deploy_branch(repo):
+    one, sentinel = _training(repo)
+    assert _branch_errors(one) == [] and _branch_errors(sentinel) == []
+    _use(one).require_valid()
+    assert deployment.released_with(_use(one)) == ["deploy-sentinel-training/"]
+    # Nothing is asked of, or said about, the deployments that release on their own.
+    for name in ("deploy", "deploy-sentinel"):
+        assert _branch_errors(repo / name) == [] and deployment.released_with(_use(repo / name)) == []
+
+
+@pytest.mark.parametrize("one, sentinel, missing", [
+    (True, False, "SHARED_DEPLOY_BRANCH=true in deploy-sentinel-training/"),
+    (False, True, "SHARED_DEPLOY_BRANCH=true in deploy-one-training/"),
+    (False, False, "SHARED_DEPLOY_BRANCH=true in deploy-one-training/ and deploy-sentinel-training/"),
+])
+def test_one_folder_cannot_share_for_another(repo, one, sentinel, missing):
+    a, b = _training(repo, one=one, sentinel=sentinel)
+    assert len(_branch_errors(b)) == 1
+    [problem] = _branch_errors(a)
+    assert "one merge would release both" in problem.message and problem.hint.endswith(missing)
+
+
+@pytest.mark.parametrize("branch, live", [("prod-sentinel", "deploy-sentinel"), ("prod", "deploy")])
+def test_sharing_never_draws_in_a_deployment_that_does_not(repo, branch, live):
+    """A training folder pointed at a live deployment's branch by mistake is still refused, on both sides."""
+    one, _ = _training(repo, branch=branch)
+    assert any(f"{live}/'s" in p.message for p in _branch_errors(one))
+    assert _branch_errors(repo / live)
+
+
+def test_the_unnamed_deploy_cannot_share_its_branch(repo):
+    common = repo / "deploy" / "config" / "common.env"
+    common.write_text(common.read_text() + "SHARED_DEPLOY_BRANCH=true\n")
+    one, _ = _training(repo, branch="prod")
+    assert any("needs a DEPLOYMENT in both" in p.hint for p in _branch_errors(one))
+    assert deployment.release_group(_use(repo / "deploy")) == "release-prod"
+
+
+def test_ci_reads_a_shared_branch_with_only_its_own_config_unpacked(repo):
+    """On a runner the other folders' config/ is not there: only this one's bundle is unpacked."""
+    one, sentinel = _training(repo)
+    for path in (sentinel / "config").iterdir():
+        path.unlink()
+    _use(one).require_valid()
+
+
+def test_a_shared_branch_releases_each_from_a_queue_of_its_own(repo):
+    """One group named after the branch would have them cancel each other: GitHub keeps
+    one waiting run per group, across every workflow of the repository."""
+    yaml = pytest.importorskip("yaml")
+    workflows = repo / ".github" / "workflows"
+    for root in _training(repo):
+        result = _cli(root, "ci", "init", "--env", "production")
+        assert result.exit_code == 0, result.output
+        assert "One merge into training also releases deploy-" in result.output
+    groups = set()
+    for name in ("one-training", "sentinel-training"):
+        text = (workflows / f"release-{name}.yml").read_text()
+        release = yaml.safe_load(text)
+        assert release[True]["push"]["branches"] == ["training"]
+        assert release["jobs"]["deploy"]["uses"] == f"./.github/workflows/deploy-{name}.yml"
+        assert "training is shared (SHARED_DEPLOY_BRANCH)" in text
+        groups.add(release["concurrency"]["group"])
+        assert 'refs/heads/training"' in (workflows / f"deploy-{name}.yml").read_text()
+    assert groups == {"release-training-one-training", "release-training-sentinel-training"}
+
+
+def test_a_deployment_with_its_own_branch_renders_as_before(repo):
+    result = _cli(repo / "deploy-sentinel", "ci", "init", "--env", "production")
+    assert result.exit_code == 0 and "also releases" not in result.output
+    text = (repo / ".github" / "workflows" / "release-sentinel.yml").read_text()
+    assert "  group: release-prod-sentinel\n" in text and "SHARED_DEPLOY_BRANCH" not in text
+
+
 def test_deploy_finds_nothing_new_in_validate_beside_a_named_deployment(repo):
     assert [p for p in _use(repo / "deploy").validate() if p.level == "error"] == []
     assert not any("DEPLOYMENT" in p.message for p in _use(repo / "deploy").validate())

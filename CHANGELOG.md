@@ -3,6 +3,25 @@
 Versions are git tags (`vX.Y.Z`); projects install one with
 `uv tool install git+https://github.com/hybridinteract/deployctl@vX.Y.Z`.
 
+## 0.17.0
+
+**Added**
+- **One branch can release several deployments.** Two folders on one `DEPLOY_BRANCH` was
+  always an error. Named deployments that move together, such as a training server per
+  client, can now share one: set `SHARED_DEPLOY_BRANCH=true` in each (*Configure → Share the
+  deploy branch*), and one merge runs every one's own release workflow, side by side. Each
+  keeps its own workflows, secrets, switch and deploy lock. See *One branch for several
+  deployments* in docs/35.
+  - Every folder has to say so. One that does not is never drawn in, so a training folder
+    pointed at a live deployment's branch by mistake is refused as before.
+  - A shared branch's release workflows each get a concurrency group of their own. With one
+    named after the branch, GitHub would cancel one deployment's waiting release when the
+    other's was queued.
+
+**Unchanged, on purpose**
+- Without the new key, the generated workflows differ from 0.16.0's only in the version they
+  name and install, and `validate` finds nothing new.
+
 ## 0.16.0
 
 **Added**
